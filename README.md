@@ -4,7 +4,13 @@ Turn a folder of images and your own script into a narrated video for YouTube:
 storytelling AI voiceover, synced captions, slow pan and zoom on every image,
 fades between scenes, and optional background music.
 
-## Setup on Windows
+## Quick start on Windows
+
+Double-click `run.bat`. The first time, it sets everything up (it installs FFmpeg
+with winget if needed), then opens the app in your browser. You need
+[Python 3.11 or newer](https://www.python.org/downloads/) installed first.
+
+## Manual setup on Windows
 
 1. Install Python 3.11 or newer from [python.org](https://www.python.org/downloads/)
    (tick "Add python.exe to PATH").
