@@ -34,14 +34,19 @@ def _music(folder: Path) -> Path:
     return p
 
 
-@pytest.mark.parametrize("fmt,mode", [("landscape", "fill"), ("shorts", "fit")])
-def test_make_video(tmp_path, fmt, mode):
+@pytest.mark.parametrize(
+    "fmt,mode,transition",
+    [("landscape", "fill", "crossfade"), ("shorts", "fit", "fade_black")],
+)
+def test_make_video(tmp_path, fmt, mode, transition):
     script = (
         "The village slept under a silver moon.\n\n"
         "Far away, a wolf began to howl.\n\n"
         "And then, silence."
     )
-    settings = VideoSettings(format=fmt, image_mode=mode, music=_music(tmp_path), fps=24)
+    settings = VideoSettings(
+        format=fmt, image_mode=mode, transition=transition, music=_music(tmp_path), fps=24
+    )
     stages = []
     out = make_video(
         _images(tmp_path), script, tmp_path / "out.mp4", settings,
@@ -52,7 +57,9 @@ def test_make_video(tmp_path, fmt, mode):
     w, h = settings.size
     assert f"{w}x{h}" in log
     # 3 scenes: lead + spoken + tail each, spoken = max(1, words * 0.3)
-    words = [7, 6, 3]
+    words = [7, 7, 3]
     expected = sum(settings.lead_seconds + max(1.0, n * 0.3) + settings.tail_seconds for n in words)
+    if transition == "crossfade":
+        expected -= 2 * settings.fade_seconds  # scenes overlap while blending
     assert abs(ffmpeg.media_duration(out) - expected) < 0.5
     assert stages[-1] == "Done"

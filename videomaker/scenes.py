@@ -60,9 +60,12 @@ def render_segment(
     motion: str,
     settings: VideoSettings,
     out_name: str,
-) -> Path:
+    fade_in: bool = True,
+    fade_out: bool = True,
+) -> tuple[Path, float]:
     """Render one scene. File names are relative to workdir.
 
+    Returns the segment path and its exact length (whole frames).
     Running FFmpeg inside workdir with relative names avoids Windows path
     escaping problems in the subtitles filter.
     """
@@ -70,11 +73,13 @@ def render_segment(
     frames = max(int(round(duration * fps)), 1)
     duration = frames / fps
     fade = min(settings.fade_seconds, duration / 4)
-    vf = [
-        _zoompan(motion, frames, settings.zoom, settings.size, fps),
-        f"fade=t=in:st=0:d={fade:.3f}",
-        f"fade=t=out:st={duration - fade:.3f}:d={fade:.3f}",
-    ]
+    vf = [_zoompan(motion, frames, settings.zoom, settings.size, fps)]
+    if settings.vignette:
+        vf.append("vignette=angle=PI/5")
+    if fade_in:
+        vf.append(f"fade=t=in:st=0:d={fade:.3f}")
+    if fade_out:
+        vf.append(f"fade=t=out:st={duration - fade:.3f}:d={fade:.3f}")
     if captions:
         vf.append(f"subtitles={captions}")
     vf.append("format=yuv420p")
@@ -106,4 +111,4 @@ def render_segment(
         out_name,
     ]
     ffmpeg.run(args, cwd=workdir)
-    return workdir / out_name
+    return workdir / out_name, duration

@@ -78,29 +78,44 @@ def make_video(
                     settings.size,
                     settings.caption_font,
                     offset=settings.lead_seconds,
+                    animated=settings.animated_captions,
                 )
             jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4"))
 
         # 3. Render each scene.
+        crossfade = settings.transition == "crossfade" and n > 1
         done = 0
 
-        def render(job):
-            return render_segment(workdir, *job[:5], settings, job[5])
+        def render(item):
+            i, job = item
+            # With crossfades the blend happens when joining, so only the very
+            # first and last scenes fade from and to black.
+            return render_segment(
+                workdir, *job[:5], settings, job[5],
+                fade_in=not crossfade or i == 0,
+                fade_out=not crossfade or i == n - 1,
+            )
 
+        durations = []
         with ThreadPoolExecutor(max_workers=max(1, settings.workers)) as pool:
-            for _ in pool.map(render, jobs):
+            for _, dur in pool.map(render, enumerate(jobs)):
+                durations.append(dur)
                 done += 1
                 progress(f"Rendered scene {done} of {n}", done / n)
 
         # 4. Join scenes, add music, finish.
         progress("Joining scenes", 1.0)
-        (workdir / "scenes.txt").write_text(
-            "".join(f"file '{j[5]}'\n" for j in jobs), encoding="utf-8"
-        )
-        ffmpeg.run(
-            ["-f", "concat", "-safe", "0", "-i", "scenes.txt", "-c", "copy", "joined.mp4"],
-            cwd=workdir,
-        )
+        names = [j[5] for j in jobs]
+        if crossfade:
+            _join_crossfade(workdir, names, durations, settings)
+        else:
+            (workdir / "scenes.txt").write_text(
+                "".join(f"file '{nm}'\n" for nm in names), encoding="utf-8"
+            )
+            ffmpeg.run(
+                ["-f", "concat", "-safe", "0", "-i", "scenes.txt", "-c", "copy", "joined.mp4"],
+                cwd=workdir,
+            )
         final = workdir / "final.mp4"
         if settings.music:
             progress("Adding music", 1.0)
@@ -133,3 +148,34 @@ def make_video(
     finally:
         if not keep_workdir:
             shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _join_crossfade(
+    workdir: Path, names: list[str], durations: list[float], settings: VideoSettings
+) -> None:
+    """Blend each scene into the next, picture and sound."""
+    t = min([settings.fade_seconds] + [d / 3 for d in durations])
+    graph = []
+    v, a = "[0:v]", "[0:a]"
+    elapsed = durations[0]
+    for i in range(1, len(names)):
+        offset = elapsed - t
+        last = i == len(names) - 1
+        vo, ao = ("[v]", "[a]") if last else (f"[v{i}]", f"[a{i}]")
+        graph.append(f"{v}[{i}:v]xfade=transition=fade:duration={t:.3f}:offset={offset:.3f}{vo}")
+        graph.append(f"{a}[{i}:a]acrossfade=d={t:.3f}{ao}")
+        v, a = vo, ao
+        elapsed = elapsed + durations[i] - t
+    (workdir / "join.txt").write_text(";\n".join(graph), encoding="utf-8")
+    args = []
+    for nm in names:
+        args += ["-i", nm]
+    args += [
+        "-filter_complex_script", "join.txt",
+        "-map", "[v]", "-map", "[a]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-r", str(settings.fps), "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+        "joined.mp4",
+    ]
+    ffmpeg.run(args, cwd=workdir)

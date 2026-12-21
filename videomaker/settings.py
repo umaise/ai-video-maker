@@ -41,7 +41,11 @@ class VideoSettings:
     # image over a blurred copy of itself.
     image_mode: str = "fill"
     zoom: float = 0.08  # how far the slow zoom moves over one scene
-    fade_seconds: float = 0.35
+    animated_captions: bool = True  # words light up as they are spoken
+    # "crossfade" blends each image into the next; "fade_black" dips to black.
+    transition: str = "crossfade"
+    fade_seconds: float = 0.6
+    vignette: bool = True  # darker edges for a cinematic look
     lead_seconds: float = 0.4  # silence before each scene's narration
     tail_seconds: float = 0.7  # silence after each scene's narration
     silent_scene_seconds: float = 3.0  # length of a scene with no text
