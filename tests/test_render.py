@@ -63,3 +63,78 @@ def test_make_video(tmp_path, fmt, mode, transition):
         expected -= 2 * settings.fade_seconds  # scenes overlap while blending
     assert abs(ffmpeg.media_duration(out) - expected) < 0.5
     assert stages[-1] == "Done"
+
+
+class FakeAnimator:
+    """Makes a 2 second moving test clip instead of calling an AI service."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.calls = []
+
+    def animate(self, image, prompt):
+        self.calls.append(prompt)
+        out = self.folder / f"clip{len(self.calls)}.mp4"
+        ffmpeg.run(["-f", "lavfi", "-i", "testsrc=size=832x480:rate=16:duration=2", "-pix_fmt", "yuv420p", str(out)])
+        return out
+
+
+def test_ai_animated_scene(tmp_path):
+    from videomaker.script import Scene
+
+    imgs = _images(tmp_path)
+    scenes = [
+        Scene(imgs[0], "A long quiet opening line that runs for a while here."),
+        Scene(imgs[1], "The river moved.", animate=True, motion_prompt="water flowing"),
+        Scene(imgs[2], "The end.", animate=True),
+    ]
+    anim = FakeAnimator(tmp_path)
+    settings = VideoSettings(fps=24)
+    out = make_video([], "", tmp_path / "ai.mp4", settings, voice=FakeVoice(), scenes=scenes, animator=anim)
+    assert anim.calls[0] == "water flowing"
+    assert "The end." in anim.calls[1]
+    words = [11, 3, 2]
+    expected = sum(settings.lead_seconds + max(1.0, n * 0.3) + settings.tail_seconds for n in words)
+    expected -= 2 * settings.fade_seconds
+    assert abs(ffmpeg.media_duration(out) - expected) < 0.5
+
+
+def test_failed_animation_falls_back(tmp_path):
+    from videomaker.script import Scene
+
+    class Broken:
+        def animate(self, image, prompt):
+            raise RuntimeError("no credit")
+
+    imgs = _images(tmp_path)
+    stages = []
+    out = make_video(
+        [], "", tmp_path / "f.mp4", VideoSettings(fps=24), voice=FakeVoice(),
+        scenes=[Scene(imgs[0], "Hello there.", animate=True)], animator=Broken(),
+        progress=lambda s, f: stages.append(s),
+    )
+    assert out.exists()
+    assert any("AI animation failed" in s for s in stages)
+
+
+def test_replicate_animator_caches(tmp_path):
+    from videomaker.animate import ReplicateAnimator
+
+    class FakeOutput:
+        def read(self):
+            return b"fake-mp4"
+
+    class FakeClient:
+        runs = 0
+
+        def run(self, model, input):
+            FakeClient.runs += 1
+            assert set(input) == {"image", "prompt"}
+            return FakeOutput()
+
+    img = _images(tmp_path)[0]
+    a = ReplicateAnimator("t", cache=tmp_path / "cache", client=FakeClient())
+    p1 = a.animate(img, "move")
+    p2 = a.animate(img, "move")
+    assert p1 == p2 and p1.read_bytes() == b"fake-mp4"
+    assert FakeClient.runs == 1

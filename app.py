@@ -14,6 +14,7 @@ from pathlib import Path
 import streamlit as st
 
 from videomaker import VOICES, VideoSettings, make_video
+from videomaker.animate import ReplicateAnimator, default_prompt, get_token
 from videomaker.script import Scene, build_scenes
 from videomaker.settings import DEFAULT_VOICE
 from videomaker.voice import EdgeVoice
@@ -114,6 +115,19 @@ with st.sidebar:
         music_path = MUSIC / choice
     music_volume = st.slider("Music volume", 0, 40, 12, format="%d%%", disabled=music_path is None) / 100
 
+    st.subheader("AI animation")
+    st.caption(
+        "Every scene gets free pan and zoom. Tick **Animate with AI** on a scene to turn "
+        "that image into a moving clip (Replicate, about $0.05 per scene)."
+    )
+    token = st.text_input(
+        "Replicate API token",
+        value=get_token() or "",
+        type="password",
+        help="Get one at replicate.com/account/api-tokens, or save it in a .env file "
+        "as REPLICATE_API_TOKEN=... so you don't have to paste it each time.",
+    )
+
 # ---------- 1. Images and script ----------
 left, right = st.columns(2)
 with left:
@@ -143,7 +157,7 @@ with right:
 
 if st.button("Split into scenes", type="primary", disabled=not (images and script.strip())):
     ss.scenes = [
-        {"id": uuid.uuid4().hex[:8], "image": sc.image, "text": sc.text}
+        {"id": uuid.uuid4().hex[:8], "image": sc.image, "text": sc.text, "animate": False, "prompt": ""}
         for sc in build_scenes(script, images)
     ]
 
@@ -160,15 +174,25 @@ if ss.scenes:
             )
             secs = len(sc["text"].split()) / WORDS_PER_SECOND if sc["text"].strip() else 3
             c2.caption(f"about {fmt_minutes(secs)}")
+            a1, a2 = c2.columns([1, 3])
+            sc["animate"] = a1.checkbox("Animate with AI", value=sc.get("animate", False),
+                                        key=f"anim_{sc['id']}", disabled=not token)
+            if sc["animate"]:
+                sc["prompt"] = a2.text_input(
+                    "What should move?", value=sc.get("prompt", ""), key=f"prompt_{sc['id']}",
+                    placeholder=default_prompt(sc["text"])[:90] + "...",
+                )
             c3.button("↑", key=f"up_{sc['id']}", on_click=move, args=(i, -1), disabled=i == 0)
             c3.button("↓", key=f"down_{sc['id']}", on_click=move, args=(i, 1),
                       disabled=i == len(ss.scenes) - 1)
             c3.button("✕", key=f"rm_{sc['id']}", on_click=remove, args=(i,))
 
     total_words = sum(len(s["text"].split()) for s in ss.scenes)
+    n_ai = sum(1 for s in ss.scenes if s.get("animate")) if token else 0
+    ai_note = f" {n_ai} AI-animated scenes, about ${n_ai * 0.05:.2f}." if n_ai else ""
     st.info(
-        f"{len(ss.scenes)} scenes, about {fmt_minutes(total_words / WORDS_PER_SECOND)} long. "
-        "A 10 minute video takes roughly 10 to 20 minutes to make."
+        f"{len(ss.scenes)} scenes, about {fmt_minutes(total_words / WORDS_PER_SECOND)} long."
+        f"{ai_note} A 10 minute video takes roughly 10 to 20 minutes to make."
     )
 
     # ---------- 4. Generate ----------
@@ -187,13 +211,25 @@ if ss.scenes:
         safe = "".join(c for c in title if c.isalnum() or c in "-_ ").strip() or "video"
         out = OUTPUT / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
         bar = st.progress(0.0, text="Starting...")
-        scenes = [Scene(image=Path(s["image"]), text=s["text"]) for s in ss.scenes]
+        scenes = [
+            Scene(image=Path(s["image"]), text=s["text"],
+                  animate=bool(token and s.get("animate")), motion_prompt=s.get("prompt", ""))
+            for s in ss.scenes
+        ]
+        animator = ReplicateAnimator(token, settings.ai_model) if token and n_ai else None
+        warnings = []
         try:
             make_video(
                 [s.image for s in scenes], "", out, settings, scenes=scenes,
-                progress=lambda stage, f: bar.progress(min(max(f, 0.0), 1.0), text=stage),
+                progress=lambda stage, f: (
+                    warnings.append(stage) if "failed" in stage else None,
+                    bar.progress(min(max(f, 0.0), 1.0), text=stage),
+                ),
+                animator=animator,
             )
             ss.last_video = out
+            for w in warnings:
+                st.warning(w)
         except Exception as exc:
             bar.empty()
             st.error(f"The video could not be made.\n\n{exc}")

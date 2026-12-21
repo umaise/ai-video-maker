@@ -34,8 +34,8 @@ def test_scene_editor_reorders(tmp_path):
     at.session_state.images = {}
     at.session_state.last_video = None
     at.session_state.scenes = [
-        {"id": "a", "image": imgs[0], "text": "First scene."},
-        {"id": "b", "image": imgs[1], "text": "Second scene."},
+        {"id": "a", "image": imgs[0], "text": "First scene.", "animate": False, "prompt": ""},
+        {"id": "b", "image": imgs[1], "text": "Second scene.", "animate": False, "prompt": ""},
     ]
     at.run()
     assert not at.exception

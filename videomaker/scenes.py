@@ -62,6 +62,7 @@ def render_segment(
     out_name: str,
     fade_in: bool = True,
     fade_out: bool = True,
+    clip: str | None = None,
 ) -> tuple[Path, float]:
     """Render one scene. File names are relative to workdir.
 
@@ -73,7 +74,18 @@ def render_segment(
     frames = max(int(round(duration * fps)), 1)
     duration = frames / fps
     fade = min(settings.fade_seconds, duration / 4)
-    vf = [_zoompan(motion, frames, settings.zoom, settings.size, fps)]
+    w, h = settings.size
+    if clip:
+        # An AI clip is shorter than the narration: play it forwards then
+        # backwards on a loop, which keeps the motion smooth.
+        vf = [
+            f"split[f][r];[r]reverse[rv];[f][rv]concat=n=2:v=1:a=0,loop=loop=-1:size=32767:start=0",
+            f"setpts=N/({fps}*TB),fps={fps}",
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1",
+            f"trim=duration={duration:.3f}",
+        ]
+    else:
+        vf = [_zoompan(motion, frames, settings.zoom, settings.size, fps)]
     if settings.vignette:
         vf.append("vignette=angle=PI/5")
     if fade_in:
@@ -84,7 +96,7 @@ def render_segment(
         vf.append(f"subtitles={captions}")
     vf.append("format=yuv420p")
 
-    args = ["-i", image]
+    args = ["-an", "-i", clip] if clip else ["-i", image]
     if narration:
         args += ["-i", narration]
         delay = int(round(settings.lead_seconds * 1000))

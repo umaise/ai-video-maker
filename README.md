@@ -60,6 +60,23 @@ Your browser opens the app. Then:
 
 Put music files you use often in the `music` folder and they appear in the music list.
 
+## Animation
+
+Every scene moves for free: slow pan and zoom, crossfades between images,
+captions where each word lights up as it is spoken, and a soft vignette.
+
+For extra life, tick **Animate with AI** on any scene. That image is turned
+into a short moving clip by the [Wan 2.2 fast image-to-video model](https://replicate.com/wan-video/wan-2.2-i2v-fast)
+on Replicate, about $0.05 per scene, and the clip loops smoothly under the
+narration. You can type what should move (for example "waves rolling, clouds
+drifting"); if you leave it empty the scene text is used.
+
+To turn it on, create a token at <https://replicate.com/account/api-tokens>
+and either paste it in the app's sidebar, or copy `.env.example` to `.env`
+and paste it there. Clips are saved in the `cache` folder, so making the
+same video again costs nothing. If the AI service fails, that scene falls
+back to the free pan and zoom.
+
 ## Make a video from the command line
 
 Put your images in a folder; they are used in file-name order (`01.jpg`,

@@ -7,3 +7,4 @@ output/
 *.mp4
 !music/*.mp4
 .pytest_cache/
+cache/

@@ -13,6 +13,7 @@ from .captions import group_lines, restore_punctuation, write_ass
 from .scenes import MOTIONS, prepare_image, render_segment
 from .script import Scene, build_scenes
 from .settings import VideoSettings
+from .animate import default_prompt
 from .voice import EdgeVoice, VoiceEngine
 
 Progress = Callable[[str, float], None]
@@ -31,11 +32,14 @@ def make_video(
     progress: Progress = _noop,
     scenes: list[Scene] | None = None,
     keep_workdir: bool = False,
+    animator=None,
 ) -> Path:
     """Render images + script to an MP4 at out_path and return the path.
 
     Pass scenes to use an already edited image/text pairing instead of
-    splitting the script automatically.
+    splitting the script automatically. Scenes marked animate=True are
+    turned into AI clips when an animator is given; otherwise, or if the AI
+    service fails, they get the free pan and zoom.
     """
     settings = settings or VideoSettings()
     voice = voice or EdgeVoice(settings.voice, settings.voice_rate, settings.voice_pitch)
@@ -80,7 +84,16 @@ def make_video(
                     offset=settings.lead_seconds,
                     animated=settings.animated_captions,
                 )
-            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4"))
+            clip = None
+            if sc.animate and animator is not None:
+                progress(f"Animating image {i + 1} of {n} with AI", i / n)
+                try:
+                    src = animator.animate(sc.image, sc.motion_prompt or default_prompt(sc.text))
+                    clip = f"clip_{i:03d}.mp4"
+                    shutil.copy(src, workdir / clip)
+                except Exception as exc:
+                    progress(f"AI animation failed for scene {i + 1}, using pan and zoom: {exc}", i / n)
+            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4", clip))
 
         # 3. Render each scene.
         crossfade = settings.transition == "crossfade" and n > 1
@@ -94,6 +107,7 @@ def make_video(
                 workdir, *job[:5], settings, job[5],
                 fade_in=not crossfade or i == 0,
                 fade_out=not crossfade or i == n - 1,
+                clip=job[6],
             )
 
         durations = []

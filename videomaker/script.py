@@ -13,6 +13,8 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[A-Z0-9\"'(\[])")
 class Scene:
     image: Path
     text: str  # may be empty: the image is shown without narration
+    animate: bool = False  # turn this image into a moving clip with AI
+    motion_prompt: str = ""  # what should move; empty = built from the text
 
 
 def split_paragraphs(script: str) -> list[str]:
