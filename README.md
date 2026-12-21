@@ -21,6 +21,22 @@ fades between scenes, and optional background music.
 The voice uses Microsoft Edge's free neural voices, so an internet connection
 is needed while the narration is recorded. No API keys are needed.
 
+## Make a video in the app
+
+```powershell
+.venv\Scripts\activate
+streamlit run app.py
+```
+
+Your browser opens the app. Then:
+
+1. Upload your images and paste (or upload) your script.
+2. Click **Split into scenes**, then edit each scene's text, reorder or remove scenes.
+3. Pick the narrator, speed, captions and music in the sidebar. **Hear a sample** plays the voice.
+4. Click **Generate video**. The finished MP4 is saved in the `output` folder and can be downloaded from the page.
+
+Put music files you use often in the `music` folder and they appear in the music list.
+
 ## Make a video from the command line
 
 Put your images in a folder; they are used in file-name order (`01.jpg`,
