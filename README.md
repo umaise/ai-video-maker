@@ -10,6 +10,23 @@ Double-click `run.bat`. The first time, it sets everything up (it installs FFmpe
 with winget if needed), then opens the app in your browser. You need
 [Python 3.11 or newer](https://www.python.org/downloads/) installed first.
 
+## Run it in VS Code
+
+1. Install [Python 3.11+](https://www.python.org/downloads/) (tick "Add python.exe to PATH"),
+   [VS Code](https://code.visualstudio.com/) and FFmpeg (`winget install Gyan.FFmpeg`).
+2. In VS Code: **File > Open Folder** and pick the `ai-video-maker` folder.
+   Install the Python extension when VS Code suggests it.
+3. Open the terminal (**Terminal > New Terminal**) and run once:
+
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+
+4. Press **F5** (or open **Run and Debug** and pick **Run AI Video Maker app**).
+   The app opens in your browser. Press **Shift+F5** to stop it.
+
 ## Manual setup on Windows
 
 1. Install Python 3.11 or newer from [python.org](https://www.python.org/downloads/)
