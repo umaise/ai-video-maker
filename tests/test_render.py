@@ -132,7 +132,7 @@ def test_replicate_animator_caches(tmp_path):
 
     class FakeOutput:
         def read(self):
-            return b"fake-mp4"
+            return b"fake-mp4" * 200
 
     class FakeClient:
         runs = 0
@@ -146,7 +146,7 @@ def test_replicate_animator_caches(tmp_path):
     a = ReplicateAnimator("t", cache=tmp_path / "cache", client=FakeClient())
     p1 = a.animate(img, "move")
     p2 = a.animate(img, "move")
-    assert p1 == p2 and p1.read_bytes() == b"fake-mp4"
+    assert p1 == p2 and p1.read_bytes() == b"fake-mp4" * 200
     assert FakeClient.runs == 1
 
 
@@ -199,3 +199,26 @@ def test_voice_cache(tmp_path):
     w1 = v.synthesize("Hello there friend.", tmp_path / "1.mp3")
     w2 = v.synthesize("Hello there friend.", tmp_path / "2.mp3")
     assert Counting.n == 1 and w1 == w2 and (tmp_path / "2.mp3").exists()
+
+
+def test_replicate_errors_are_explained(tmp_path):
+    import pytest
+    from replicate.exceptions import ModelError, ReplicateError
+
+    from videomaker.animate import AnimationError, ReplicateAnimator
+
+    img = _images(tmp_path)[0]
+    cases = [
+        (ReplicateError(status=401, detail="Unauthenticated"), "didn't accept the token"),
+        (ReplicateError(status=402, detail="Insufficient credit"), "billing"),
+        (ReplicateError(status=429), "Wait a minute"),
+    ]
+    for err, words in cases:
+        class Failing:
+            def run(self, model, input, _e=err):
+                raise _e
+
+        a = ReplicateAnimator("t", cache=tmp_path / "c", client=Failing())
+        with pytest.raises(AnimationError, match=words):
+            a.animate(img, f"p{words}")
+    assert not list((tmp_path / "c").glob("*.mp4"))

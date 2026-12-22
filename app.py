@@ -14,7 +14,7 @@ from pathlib import Path
 import streamlit as st
 
 from videomaker import VOICES, VideoSettings, make_video
-from videomaker.animate import ReplicateAnimator, get_token
+from videomaker.animate import AnimationError, ReplicateAnimator, check_token, get_token
 from videomaker.script import Scene, build_scenes
 from videomaker.settings import DEFAULT_VOICE, EFFECTS
 from videomaker.voice import EdgeVoice
@@ -143,6 +143,11 @@ with st.sidebar:
         help="Get one at replicate.com/account/api-tokens, or save it in a .env file "
         "as REPLICATE_API_TOKEN=... so you don't have to paste it each time.",
     )
+    if token and st.button("Check token"):
+        try:
+            st.success(f"Token works (Replicate account: {check_token(token)}).")
+        except AnimationError as exc:
+            st.error(str(exc))
 
 # ---------- 1. Images and script ----------
 left, right = st.columns(2)

@@ -126,11 +126,12 @@ def make_video(
                 else:
                     progress(f"Animating image {i + 1} of {n} with AI", i / n)
                     try:
-                        src = animator.animate(sc.image, action_prompt(sc.motion_prompt, sc.text))
+                        # Send the prepared picture: already cropped to the video's shape.
+                        src = animator.animate(workdir / img, action_prompt(sc.motion_prompt, sc.text))
                         clip = f"clip_{i:03d}.mp4"
                         shutil.copy(src, workdir / clip)
                     except Exception as exc:
-                        progress(f"AI video failed for scene {i + 1}, using the free 3D effect instead: {exc}", i / n)
+                        progress(f"AI video failed for scene {i + 1}, so it uses the free 3D effect instead. {exc}", i / n)
                         effect = "depth_3d"
             if effect != sc.effect:
                 key = None  # a fallback; don't keep it in place of the real thing

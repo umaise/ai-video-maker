@@ -63,15 +63,47 @@ class ReplicateAnimator:
         out = self.cache / f"{self._key(image, prompt)}.mp4"
         if out.exists() and out.stat().st_size > 0:
             return out
-        with open(image, "rb") as f:
-            result = self.client.run(self.model, input={"image": f, "prompt": prompt})
-        if isinstance(result, list):
-            result = result[0]
-        data = result.read() if hasattr(result, "read") else _download(str(result))
+        try:
+            with open(image, "rb") as f:
+                result = self.client.run(self.model, input={"image": f, "prompt": prompt})
+            if isinstance(result, list):
+                result = result[0]
+            data = result.read() if hasattr(result, "read") else _download(str(result))
+        except Exception as exc:
+            raise AnimationError(explain_error(exc)) from exc
+        if len(data) < 1000:
+            raise AnimationError("The AI service sent back an empty clip. Try again.")
         tmp = out.with_suffix(".part")
         tmp.write_bytes(data)
         tmp.replace(out)
         return out
+
+
+class AnimationError(RuntimeError):
+    """An AI clip could not be made; the message is written for the user."""
+
+
+def explain_error(exc: Exception) -> str:
+    """Turn a Replicate or network error into a plain explanation."""
+    status = getattr(exc, "status", None)
+    detail = (getattr(exc, "detail", None) or str(exc) or type(exc).__name__).strip()
+    name = type(exc).__name__
+    if status == 401:
+        return ("Replicate didn't accept the token. Copy it again from "
+                "replicate.com/account/api-tokens and paste it in the sidebar.")
+    if status == 402:
+        return ("Replicate needs billing set up before it can make clips. Add a payment "
+                "method at replicate.com/account/billing, then try again.")
+    if status == 429:
+        return "Replicate is limiting requests right now. Wait a minute and try again."
+    if status == 404:
+        return "Replicate couldn't find the video model. The model name may have changed."
+    if name == "ModelError":
+        return ("The AI couldn't make this clip (sometimes its safety filter blocks a "
+                f"picture or action). Try different action words. Details: {detail}")
+    if name in ("ConnectError", "ConnectTimeout", "ReadTimeout", "URLError") or "timed out" in detail:
+        return "Couldn't reach Replicate. Check your internet connection and try again."
+    return f"The AI clip failed: {detail}"
 
 
 def _download(url: str) -> bytes:
@@ -79,3 +111,18 @@ def _download(url: str) -> bytes:
 
     with urllib.request.urlopen(url, timeout=120) as r:
         return r.read()
+
+
+def check_token(token: str, client=None) -> str:
+    """Return the Replicate username for a token, or raise AnimationError.
+
+    This only proves the token works; billing is checked when a clip is made.
+    """
+    try:
+        if client is None:
+            import replicate
+
+            client = replicate.Client(api_token=token)
+        return client.accounts.current().username
+    except Exception as exc:
+        raise AnimationError(explain_error(exc)) from exc
