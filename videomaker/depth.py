@@ -9,7 +9,6 @@ It runs on the computer's own CPU: no token, no cost. The model (about
 
 from __future__ import annotations
 
-import subprocess
 import threading
 import urllib.request
 from pathlib import Path
@@ -30,15 +29,37 @@ _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 DEPTH_MOTIONS = ("push_in", "drift_right", "rise", "drift_left")
 
 
-def download_model(path: Path = MODEL_PATH, url: str = MODEL_URL) -> Path:
-    if path.exists() and path.stat().st_size > 1_000_000:
+MODEL_BYTES = 99_060_839  # size of the published model file
+
+
+def download_model(path: Path = MODEL_PATH, url: str = MODEL_URL, progress=None) -> Path:
+    """Download the model once. A stalled download gives up after 30 seconds
+    without data, and a broken one is deleted so the next try starts clean."""
+    if path.exists() and path.stat().st_size >= (MODEL_BYTES * 0.9 if url == MODEL_URL else 1):
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
-    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-    tmp.replace(path)
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r, open(tmp, "wb") as f:
+            total = int(r.headers.get("Content-Length") or MODEL_BYTES)
+            got, last = 0, -1
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                got += len(chunk)
+                pct = int(100 * got / total)
+                if progress and pct != last:
+                    last = pct
+                    progress(
+                        f"Downloading the free 3D model (one time only): "
+                        f"{got // 1_000_000} of {total // 1_000_000} MB",
+                        got / total,
+                    )
+        if got < total * 0.9:
+            raise IOError(f"download stopped early ({got} of {total} bytes)")
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -47,10 +68,10 @@ class DepthEstimator:
 
     _lock = threading.Lock()
 
-    def __init__(self, model_path: Path | None = None):
+    def __init__(self, model_path: Path | None = None, progress=None):
         import onnxruntime as ort
 
-        path = model_path or download_model()
+        path = model_path or download_model(progress=progress)
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
         self.session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
@@ -83,22 +104,18 @@ def _normalize(d: np.ndarray) -> np.ndarray:
     return np.clip((d - lo) / max(hi - lo, 1e-6), 0, 1).astype(np.float32)
 
 
-def render_depth_clip(
+def depth_frames(
     image_path: Path,
     depth: np.ndarray,
-    out_path: Path,
     size: tuple[int, int],
-    duration: float,
-    fps: int,
+    frames: int,
     motion: str = "push_in",
     strength: float = 0.02,
-) -> Path:
-    """Render a clip of the image with depth-based camera motion."""
+):
+    """Yield raw BGR frames of the image with depth-based camera motion."""
     import cv2
 
     w, h = size
-    frames = max(int(round(duration * fps)), 1)
-    # Work slightly larger than the output so edges never show.
     with Image.open(image_path) as im:
         img = np.asarray(im.convert("RGB").resize((w, h), Image.Resampling.LANCZOS))
     img = img[:, :, ::-1].copy()  # RGB -> BGR for OpenCV and FFmpeg
@@ -114,43 +131,47 @@ def render_depth_clip(
     cx, cy = (w - 1) / 2, (h - 1) / 2
     amp = strength * max(w, h)
     base_zoom = 1.0 + 2.2 * strength  # enough margin for the largest shift
+    for i in range(frames):
+        p = i / max(frames - 1, 1)
+        e = 0.5 - 0.5 * np.cos(np.pi * p)  # ease in and out
+        s = 2 * e - 1  # -1 .. 1
+        zoom, dx, dy, push = base_zoom, 0.0, 0.0, 0.0
+        if motion == "push_in":
+            zoom = base_zoom + 0.6 * strength * e
+            push = 0.9 * strength * e
+        elif motion == "drift_right":
+            dx = amp * s
+        elif motion == "drift_left":
+            dx = -amp * s
+        else:  # rise
+            dy = -0.7 * amp * s
+        # Near pixels (d > 0) shift and grow more than far ones.
+        local_zoom = np.float32(zoom) * (1 + np.float32(push) * d)
+        map_x = (cx + (xs - cx) / local_zoom - d * np.float32(dx)).astype(np.float32, copy=False)
+        map_y = (cy + (ys - cy) / local_zoom - d * np.float32(dy)).astype(np.float32, copy=False)
+        frame = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        yield frame.tobytes()
 
-    proc = subprocess.Popen(
+
+def render_depth_clip(
+    image_path: Path,
+    depth: np.ndarray,
+    out_path: Path,
+    size: tuple[int, int],
+    duration: float,
+    fps: int,
+    motion: str = "push_in",
+    strength: float = 0.02,
+) -> Path:
+    """Render a stand-alone clip of the 3D effect (used for previews and tests)."""
+    w, h = size
+    frames = max(int(round(duration * fps)), 1)
+    ffmpeg.run_piped(
         [
-            ffmpeg.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
             str(out_path),
         ],
-        stdin=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        depth_frames(image_path, depth, size, frames, motion, strength),
     )
-    try:
-        for i in range(frames):
-            p = i / max(frames - 1, 1)
-            e = 0.5 - 0.5 * np.cos(np.pi * p)  # ease in and out
-            s = 2 * e - 1  # -1 .. 1
-            zoom, dx, dy, push = base_zoom, 0.0, 0.0, 0.0
-            if motion == "push_in":
-                zoom = base_zoom + 0.6 * strength * e
-                push = 0.9 * strength * e
-            elif motion == "drift_right":
-                dx = amp * s
-            elif motion == "drift_left":
-                dx = -amp * s
-            else:  # rise
-                dy = -0.7 * amp * s
-            # Near pixels (d > 0) shift and grow more than far ones.
-            local_zoom = np.float32(zoom) * (1 + np.float32(push) * d)
-            map_x = (cx + (xs - cx) / local_zoom - d * np.float32(dx)).astype(np.float32, copy=False)
-            map_y = (cy + (ys - cy) / local_zoom - d * np.float32(dy)).astype(np.float32, copy=False)
-            frame = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-            proc.stdin.write(frame.tobytes())
-        proc.stdin.close()
-        err = proc.stderr.read().decode("utf-8", "replace")
-        if proc.wait() != 0:
-            raise ffmpeg.FFmpegError(f"3D clip failed: {err[-800:]}")
-    except BaseException:
-        proc.kill()
-        raise
     return out_path

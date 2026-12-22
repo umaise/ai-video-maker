@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Callable
 
@@ -14,7 +16,7 @@ from .scenes import MOTIONS, prepare_image, render_segment
 from .script import Scene, build_scenes
 from .settings import VideoSettings
 from .animate import default_prompt
-from .depth import DEPTH_MOTIONS, heuristic_depth, render_depth_clip
+from .depth import DEPTH_MOTIONS, depth_frames, heuristic_depth
 from .voice import EdgeVoice, VoiceEngine
 
 Progress = Callable[[str, float], None]
@@ -110,33 +112,63 @@ def make_video(
 
         # 3. Render each scene.
         crossfade = settings.transition == "crossfade" and n > 1
-        done = 0
-
-        def render(item):
-            i, job = item
-            if job[8] is not None:  # build the 3D clip to the scene's exact length
+        def render(i, job, counting):
+            frames_in = None
+            if job[8] is not None:  # the 3D effect, made frame by frame
                 frames = max(int(round(job[3] * settings.fps)), 1)
-                render_depth_clip(
-                    workdir / job[0], job[8], workdir / job[6], settings.size,
-                    frames / settings.fps, settings.fps,
+                frames_in = counting(i, depth_frames(
+                    workdir / job[0], job[8], settings.size, frames,
                     DEPTH_MOTIONS[i % len(DEPTH_MOTIONS)], settings.depth_strength,
-                )
+                ))
             # With crossfades the blend happens when joining, so only the very
             # first and last scenes fade from and to black.
             return render_segment(
                 workdir, *job[:5], settings, job[5],
                 fade_in=not crossfade or i == 0,
                 fade_out=not crossfade or i == n - 1,
-                clip=job[6],
+                clip=None if frames_in is not None else job[6],
                 clip_loop=job[7],
+                frames_in=frames_in,
+                intermediate=crossfade,
             )
 
-        durations = []
+        # Workers can't update the page themselves, so they count frames and
+        # this thread reports progress about once a second.
+        frame_counts = [max(int(round(j[3] * settings.fps)), 1) for j in jobs]
+        total_frames = sum(frame_counts)
+        counted = [0] * n
+        lock = threading.Lock()
+
+        def counting(i, frames_iter):
+            for chunk in frames_iter:
+                with lock:
+                    counted[i] += 1
+                yield chunk
+
+        def run(i):
+            path, dur = render(i, jobs[i], counting)
+            with lock:
+                counted[i] = frame_counts[i]
+            return dur
+
+        start = time.monotonic()
+        durations = [0.0] * n
         with ThreadPoolExecutor(max_workers=max(1, settings.workers)) as pool:
-            for _, dur in pool.map(render, enumerate(jobs)):
-                durations.append(dur)
-                done += 1
-                progress(f"Rendered scene {done} of {n}", done / n)
+            futures = {pool.submit(run, i): i for i in range(n)}
+            pending = set(futures)
+            while pending:
+                finished, pending = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+                for f in finished:
+                    durations[futures[f]] = f.result()  # re-raises a scene's error
+                with lock:
+                    frac = sum(counted) / total_frames
+                    scenes_done = n - len(pending)
+                elapsed = time.monotonic() - start
+                eta = ""
+                if frac > 0.03 and elapsed > 5:
+                    left = elapsed * (1 - frac) / frac
+                    eta = f", about {_mins(left)} left for this step"
+                progress(f"Rendering scenes: {scenes_done} of {n} done{eta}", frac)
 
         # 4. Join scenes, add music, finish.
         progress("Joining scenes", 1.0)
@@ -224,8 +256,8 @@ def _depth_for(image: Path, settings: VideoSettings, holder: list, progress: Pro
         try:
             from .depth import DepthEstimator
 
-            progress("Loading the free 3D model (first time downloads about 100 MB)", 0.0)
-            holder[0] = DepthEstimator()
+            progress("Loading the free 3D model", 0.0)
+            holder[0] = DepthEstimator(progress=progress)
         except Exception as exc:
             progress(f"3D model could not load, using a simpler depth guess: {exc}", 0.0)
             holder[0] = False
@@ -234,3 +266,8 @@ def _depth_for(image: Path, settings: VideoSettings, holder: list, progress: Pro
     if holder[0]:
         return holder[0].estimate(small)
     return heuristic_depth(small.size)
+
+
+def _mins(seconds: float) -> str:
+    m = int(seconds // 60)
+    return f"{m} min" if m >= 1 else "under a minute"

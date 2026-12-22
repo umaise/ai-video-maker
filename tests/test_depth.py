@@ -43,3 +43,19 @@ def test_depth_clip_moves(tmp_path):
     ffmpeg.run(["-sseof", "-0.1", "-i", str(out), "-frames:v", "1", str(b)])
     diff = np.abs(np.asarray(Image.open(a), dtype=np.int16) - np.asarray(Image.open(b), dtype=np.int16))
     assert diff.mean() > 5  # the picture actually moved
+
+
+def test_download_model_progress_and_cleanup(tmp_path):
+    from videomaker.depth import download_model
+
+    src = tmp_path / "src.onnx"
+    src.write_bytes(b"x" * 3_000_000)
+    seen = []
+    out = download_model(tmp_path / "m.onnx", src.as_uri(), progress=lambda s, f: seen.append(f))
+    assert out.read_bytes() == src.read_bytes()
+    assert seen[-1] == 1.0
+    import pytest
+
+    with pytest.raises(Exception):
+        download_model(tmp_path / "n.onnx", (tmp_path / "missing.onnx").as_uri())
+    assert not (tmp_path / "n.part").exists()

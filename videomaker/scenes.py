@@ -64,9 +64,15 @@ def render_segment(
     fade_out: bool = True,
     clip: str | None = None,
     clip_loop: bool = True,
+    frames_in=None,
+    intermediate: bool = False,
 ) -> tuple[Path, float]:
     """Render one scene. File names are relative to workdir.
 
+    frames_in: raw BGR frames at the output size (the 3D effect), piped
+    straight in so the picture is encoded only once.
+    intermediate: the segment will be re-encoded when joined, so encode it
+    quickly at high quality instead of small.
     Returns the segment path and its exact length (whole frames).
     Running FFmpeg inside workdir with relative names avoids Windows path
     escaping problems in the subtitles filter.
@@ -76,7 +82,9 @@ def render_segment(
     duration = frames / fps
     fade = min(settings.fade_seconds, duration / 4)
     w, h = settings.size
-    if clip and not clip_loop:
+    if frames_in is not None:
+        vf = [f"setpts=N/({fps}*TB)"]
+    elif clip and not clip_loop:
         # A clip made to the scene's exact length (the 3D effect).
         vf = [
             f"fps={fps}",
@@ -104,7 +112,12 @@ def render_segment(
         vf.append(f"subtitles={captions}")
     vf.append("format=yuv420p")
 
-    args = ["-an", "-i", clip] if clip else ["-i", image]
+    if frames_in is not None:
+        args = ["-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
+    elif clip:
+        args = ["-an", "-i", clip]
+    else:
+        args = ["-i", image]
     if narration:
         args += ["-i", narration]
         delay = int(round(settings.lead_seconds * 1000))
@@ -121,8 +134,8 @@ def render_segment(
         "-map", "[v]",
         "-map", "[a]",
         "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "20",
+        "-preset", "ultrafast" if intermediate else "veryfast",
+        "-crf", "16" if intermediate else "20",
         "-r", str(fps),
         "-c:a", "aac",
         "-b:a", "192k",
@@ -130,5 +143,8 @@ def render_segment(
         "-t", f"{duration:.3f}",
         out_name,
     ]
-    ffmpeg.run(args, cwd=workdir)
+    if frames_in is not None:
+        ffmpeg.run_piped(args, frames_in, cwd=workdir)
+    else:
+        ffmpeg.run(args, cwd=workdir)
     return workdir / out_name, duration

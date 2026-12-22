@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -52,6 +53,14 @@ class EdgeVoice:
         return words
 
     def synthesize(self, text: str, out_path: Path) -> list[Word]:
+        if sys.platform == "win32":
+            # The default Windows event loop prints a harmless
+            # "WinError 10054 ... forcibly closed" message after each request.
+            loop = asyncio.SelectorEventLoop()
+            try:
+                return loop.run_until_complete(self._synthesize(text, out_path))
+            finally:
+                loop.close()
         return asyncio.run(self._synthesize(text, out_path))
 
 

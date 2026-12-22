@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Narrator voices from Microsoft Edge TTS that suit storytelling.
@@ -51,7 +52,8 @@ class VideoSettings:
     silent_scene_seconds: float = 3.0  # length of a scene with no text
     depth_strength: float = 0.02  # how strong the free 3D effect is
     ai_model: str = "wan-video/wan-2.2-i2v-fast"
-    workers: int = 2  # scenes rendered at the same time
+    # Scenes rendered at the same time: about half the computer's cores.
+    workers: int = field(default_factory=lambda: max(2, (os.cpu_count() or 4) // 2))
 
     @property
     def size(self) -> tuple[int, int]:

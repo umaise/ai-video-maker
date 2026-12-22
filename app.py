@@ -226,7 +226,20 @@ if ss.scenes:
         )
         safe = "".join(c for c in title if c.isalnum() or c in "-_ ").strip() or "video"
         out = OUTPUT / f"{safe}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+        st.warning(
+            "Working on it. Leave this page alone until it finishes: clicking or "
+            "changing anything here stops the video. Progress also shows in the terminal."
+        )
         bar = st.progress(0.0, text="Starting...")
+        started = time.monotonic()
+
+        def report(stage, f):
+            if "failed" in stage or "could not" in stage:
+                warnings.append(stage)
+            elapsed = fmt_minutes(time.monotonic() - started)
+            print(f"[{elapsed}] {stage}", flush=True)
+            bar.progress(min(max(f, 0.0), 1.0), text=f"{stage}  (running {elapsed})")
+
         scenes = [
             Scene(image=Path(s["image"]), text=s["text"],
                   effect=s.get("effect", "pan_zoom"), motion_prompt=s.get("prompt", ""))
@@ -237,10 +250,7 @@ if ss.scenes:
         try:
             make_video(
                 [s.image for s in scenes], "", out, settings, scenes=scenes,
-                progress=lambda stage, f: (
-                    warnings.append(stage) if "failed" in stage else None,
-                    bar.progress(min(max(f, 0.0), 1.0), text=stage),
-                ),
+                progress=report,
                 animator=animator,
             )
             ss.last_video = out

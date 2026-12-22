@@ -47,6 +47,29 @@ def run(args: list[str], cwd: Path | None = None) -> str:
     return proc.stderr
 
 
+def run_piped(args: list[str], chunks, cwd: Path | None = None) -> None:
+    """Run ffmpeg reading raw data (e.g. video frames) from chunks on stdin."""
+    import tempfile
+
+    cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
+    # stderr goes to a file so a full pipe can never stall FFmpeg.
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stderr=err)
+        try:
+            for chunk in chunks:
+                proc.stdin.write(chunk)
+            proc.stdin.close()
+            code = proc.wait()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        if code != 0:
+            err.seek(0)
+            tail = err.read().decode("utf-8", "replace")[-1500:]
+            raise FFmpegError(f"FFmpeg failed (exit {code}):\n{tail}")
+
+
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
