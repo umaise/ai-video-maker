@@ -100,7 +100,7 @@ def test_ai_animated_scene(tmp_path):
     anim = FakeAnimator(tmp_path)
     settings = VideoSettings(fps=24)
     out = make_video([], "", tmp_path / "ai.mp4", settings, voice=FakeVoice(), scenes=scenes, animator=anim)
-    assert anim.calls[0] == "water flowing"
+    assert anim.calls[0].startswith("water flowing. ")
     assert "The end." in anim.calls[1]
     words = [11, 3, 2]
     expected = sum(settings.lead_seconds + max(1.0, n * 0.3) + settings.tail_seconds for n in words)

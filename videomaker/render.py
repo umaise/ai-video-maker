@@ -15,7 +15,7 @@ from .captions import group_lines, restore_punctuation, write_ass
 from .scenes import MOTIONS, prepare_image, render_segment
 from .script import Scene, build_scenes
 from .settings import VideoSettings
-from .animate import default_prompt
+from .animate import action_prompt
 from .depth import DEPTH_MOTIONS, depth_frames, heuristic_depth
 from .voice import CachedVoice, EdgeVoice, VoiceEngine
 
@@ -126,7 +126,7 @@ def make_video(
                 else:
                     progress(f"Animating image {i + 1} of {n} with AI", i / n)
                     try:
-                        src = animator.animate(sc.image, sc.motion_prompt or default_prompt(sc.text))
+                        src = animator.animate(sc.image, action_prompt(sc.motion_prompt, sc.text))
                         clip = f"clip_{i:03d}.mp4"
                         shutil.copy(src, workdir / clip)
                     except Exception as exc:

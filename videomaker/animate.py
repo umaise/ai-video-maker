@@ -15,13 +15,19 @@ DEFAULT_MODEL = "wan-video/wan-2.2-i2v-fast"  # about $0.05 per clip, 480p, ~5 s
 CACHE = Path(__file__).resolve().parent.parent / "cache" / "ai_clips"
 
 
+STYLE = "Cinematic storybook scene, natural fluid movement, steady camera."
+
+
 def default_prompt(scene_text: str) -> str:
-    """A motion prompt built from the scene's narration."""
+    """An action prompt built from the scene's narration."""
     first = scene_text.strip().split(". ")[0][:200]
-    return (
-        "Cinematic, gentle natural motion, subtle camera movement, "
-        f"storybook atmosphere. Scene: {first}"
-    )
+    return f"The characters act out this moment: {first}. {STYLE}"
+
+
+def action_prompt(action: str, scene_text: str) -> str:
+    """The prompt sent to the video model: the user's action, or the narration."""
+    action = action.strip()
+    return f"{action.rstrip('.')}. {STYLE}" if action else default_prompt(scene_text)
 
 
 def get_token() -> str | None:

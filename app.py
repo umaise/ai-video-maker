@@ -14,7 +14,7 @@ from pathlib import Path
 import streamlit as st
 
 from videomaker import VOICES, VideoSettings, make_video
-from videomaker.animate import ReplicateAnimator, default_prompt, get_token
+from videomaker.animate import ReplicateAnimator, get_token
 from videomaker.script import Scene, build_scenes
 from videomaker.settings import DEFAULT_VOICE, EFFECTS
 from videomaker.voice import EdgeVoice
@@ -200,9 +200,13 @@ if ss.scenes:
                 key=f"fx_{sc['id']}",
             )
             if sc["effect"] == "ai_video":
-                sc["prompt"] = a2.text_input(
-                    "What should move?", value=sc.get("prompt", ""), key=f"prompt_{sc['id']}",
-                    placeholder=default_prompt(sc["text"])[:90] + "...",
+                sc["prompt"] = a2.text_area(
+                    "Action: what should happen in this scene?",
+                    value=sc.get("prompt", ""), key=f"prompt_{sc['id']}", height=80,
+                    placeholder="e.g. The old fisherman waves and walks toward his boat, "
+                    "waves roll onto the shore",
+                    help="Describe who does what, in one or two short sentences. "
+                    "Left empty, the scene's narration is used.",
                 )
             c3.button("↑", key=f"up_{sc['id']}", on_click=move, args=(i, -1), disabled=i == 0)
             c3.button("↓", key=f"down_{sc['id']}", on_click=move, args=(i, 1),
