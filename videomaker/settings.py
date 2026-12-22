@@ -29,6 +29,9 @@ FORMATS: dict[str, tuple[int, int]] = {
 @dataclass
 class VideoSettings:
     format: str = "landscape"
+    # "1080p" is Full HD; "720p" renders about twice as fast and still looks
+    # good on YouTube.
+    quality: str = "1080p"
     fps: int = 30
     voice: str = DEFAULT_VOICE
     # Storytelling reads a little slower than the default speaking rate.
@@ -58,11 +61,14 @@ class VideoSettings:
     @property
     def size(self) -> tuple[int, int]:
         try:
-            return FORMATS[self.format]
+            w, h = FORMATS[self.format]
         except KeyError:
             raise ValueError(
                 f"Unknown format {self.format!r}; use one of {list(FORMATS)}"
             ) from None
+        if self.quality == "720p":
+            return w * 2 // 3, h * 2 // 3
+        return w, h
 
 
 EFFECTS: dict[str, str] = {

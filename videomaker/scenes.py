@@ -11,13 +11,13 @@ from .settings import VideoSettings
 
 # Images are prepared at twice the output size so the slow zoom stays sharp
 # and smooth.
-OVERSCALE = 2
+OVERSCALE = 1.5
 
 MOTIONS = ("zoom_in", "pan_right", "zoom_out", "pan_left")
 
 
 def prepare_image(src: Path, dst: Path, size: tuple[int, int], mode: str = "fill") -> None:
-    w, h = size[0] * OVERSCALE, size[1] * OVERSCALE
+    w, h = int(size[0] * OVERSCALE), int(size[1] * OVERSCALE)
     with Image.open(src) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
         if mode == "fit":

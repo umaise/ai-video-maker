@@ -102,6 +102,7 @@ Useful options:
 
 | Option | What it does |
 | --- | --- |
+| `--quality 720p` | render about twice as fast at 1280x720 |
 | `--format shorts` | 1080x1920 vertical video instead of 1920x1080 |
 | `--voice en-GB-RyanNeural` | a different narrator (see `videomaker/settings.py`) |
 | `--rate -15%` | slower or faster narration (default `-8%`) |
@@ -112,8 +113,9 @@ Useful options:
 If paragraphs and images don't match: extra paragraphs share images, and with
 more images than paragraphs the script is split into sentences.
 
-An 8 to 10 minute video takes roughly 10 to 20 minutes to render on a typical
-laptop.
+Render time depends on your computer. As a rough guide on a laptop, an 8 to
+10 minute video takes 15 to 40 minutes. Choose 720p and pan and zoom for the
+fastest renders; 1080p with the 3D effect is the slowest.
 
 ## Tests
 

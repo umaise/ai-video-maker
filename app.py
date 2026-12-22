@@ -80,6 +80,12 @@ with st.sidebar:
         ["landscape", "shorts"],
         format_func=lambda f: "YouTube video 16:9" if f == "landscape" else "YouTube Shorts 9:16",
     )
+    quality = st.radio(
+        "Quality",
+        ["720p", "1080p"],
+        format_func=lambda q: "720p HD (about twice as fast)" if q == "720p" else "1080p Full HD (slower)",
+        help="720p looks good on YouTube and renders much faster on a laptop.",
+    )
     labels = list(VOICES)
     default_label = next(k for k, v in VOICES.items() if v == DEFAULT_VOICE)
     voice_label = st.selectbox("Narrator", labels, index=labels.index(default_label))
@@ -217,6 +223,7 @@ if ss.scenes:
     if st.button("Generate video", type="primary"):
         settings = VideoSettings(
             format=fmt,
+            quality=quality,
             voice=VOICES[voice_label],
             voice_rate=rate_str,
             captions=captions,

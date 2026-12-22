@@ -127,10 +127,16 @@ def depth_frames(
     d = cv2.GaussianBlur(d, (0, 0), sigmaX=max(w, h) / 120)
     d = d - d.mean()  # the middle distance stays put; near and far move opposite ways
 
+    # Everything that doesn't change between frames is worked out once, so
+    # each frame costs only a few fast OpenCV operations.
     xs, ys = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
     cx, cy = (w - 1) / 2, (h - 1) / 2
+    x0, y0 = xs - cx, ys - cy  # position relative to the centre
+    x0d, y0d = x0 * d, y0 * d  # used by the push-in, where near things grow more
     amp = strength * max(w, h)
     base_zoom = 1.0 + 2.2 * strength  # enough margin for the largest shift
+    map_x = np.empty_like(xs)
+    map_y = np.empty_like(ys)
     for i in range(frames):
         p = i / max(frames - 1, 1)
         e = 0.5 - 0.5 * np.cos(np.pi * p)  # ease in and out
@@ -145,10 +151,15 @@ def depth_frames(
             dx = -amp * s
         else:  # rise
             dy = -0.7 * amp * s
-        # Near pixels (d > 0) shift and grow more than far ones.
-        local_zoom = np.float32(zoom) * (1 + np.float32(push) * d)
-        map_x = (cx + (xs - cx) / local_zoom - d * np.float32(dx)).astype(np.float32, copy=False)
-        map_y = (cy + (ys - cy) / local_zoom - d * np.float32(dy)).astype(np.float32, copy=False)
+        # Source position = centre + offset / (zoom * (1 + push * depth))
+        # - depth * shift. For small push, 1 / (1 + push*d) ~ 1 - push*d.
+        inv = 1.0 / zoom
+        cv2.addWeighted(x0, inv, x0d, -push * inv, cx, dst=map_x)
+        cv2.addWeighted(y0, inv, y0d, -push * inv, cy, dst=map_y)
+        if dx:
+            cv2.scaleAdd(d, -dx, map_x, dst=map_x)
+        if dy:
+            cv2.scaleAdd(d, -dy, map_y, dst=map_y)
         frame = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
         yield frame.tobytes()
 

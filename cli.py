@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--script", required=True, type=Path, help="text file; blank lines separate scenes")
     ap.add_argument("--out", required=True, type=Path, help="output .mp4 path")
     ap.add_argument("--format", choices=list(FORMATS), default="landscape")
+    ap.add_argument("--quality", choices=["720p", "1080p"], default="1080p")
     ap.add_argument("--voice", default=DEFAULT_VOICE, help="edge-tts voice name")
     ap.add_argument("--rate", default="-8%", help="speaking rate, e.g. -10%% or +5%%")
     ap.add_argument("--music", type=Path, help="background music file")
@@ -37,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     script = args.script.read_text(encoding="utf-8")
     settings = VideoSettings(
         format=args.format,
+        quality=args.quality,
         voice=args.voice,
         voice_rate=args.rate,
         music=args.music,
