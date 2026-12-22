@@ -29,6 +29,7 @@ class EdgeVoice:
         self.voice = voice
         self.rate = rate
         self.pitch = pitch
+        self.cache_key = f"edge|{voice}|{rate}|{pitch}"
 
     async def _synthesize(self, text: str, out_path: Path) -> list[Word]:
         import edge_tts
@@ -77,3 +78,27 @@ def estimate_word_timings(text: str, duration: float) -> list[Word]:
         words.append(Word(tok, t, t + d))
         t += d
     return words
+
+
+class CachedVoice:
+    """Keeps narration on disk so a re-run doesn't record the same text again."""
+
+    def __init__(self, inner, folder: Path):
+        self.inner = inner
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def synthesize(self, text: str, out_path: Path) -> list[Word]:
+        import hashlib
+        import json
+        import shutil
+
+        key = hashlib.sha256(f"{self.inner.cache_key}|{text}".encode()).hexdigest()[:24]
+        audio, meta = self.folder / f"{key}.mp3", self.folder / f"{key}.json"
+        if audio.exists() and meta.exists():
+            shutil.copy(audio, out_path)
+            return [Word(*w) for w in json.loads(meta.read_text(encoding="utf-8"))]
+        words = self.inner.synthesize(text, out_path)
+        shutil.copy(out_path, audio)
+        meta.write_text(json.dumps([[w.text, w.start, w.end] for w in words]), encoding="utf-8")
+        return words

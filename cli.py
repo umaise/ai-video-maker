@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     def progress(stage: str, fraction: float) -> None:
         print(f"[{fraction:4.0%}] {stage}", flush=True)
 
-    out = make_video(images, script, args.out, settings, progress=progress)
+    out = make_video(images, script, args.out, settings, progress=progress,
+                     cache_dir=Path(__file__).parent / "cache")
     print(f"Saved {out}")
     return 0
 

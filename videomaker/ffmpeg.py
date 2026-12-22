@@ -15,7 +15,13 @@ class FFmpegError(RuntimeError):
 
 @lru_cache(maxsize=1)
 def ffmpeg_exe() -> str:
-    """FFmpeg on PATH, else the copy bundled with imageio-ffmpeg."""
+    """FFmpeg from VIDEOMAKER_FFMPEG, else on PATH, else the copy bundled
+    with imageio-ffmpeg."""
+    import os
+
+    override = os.environ.get("VIDEOMAKER_FFMPEG")
+    if override:
+        return override
     found = shutil.which("ffmpeg")
     if found:
         return found

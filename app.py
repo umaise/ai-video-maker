@@ -258,6 +258,7 @@ if ss.scenes:
             make_video(
                 [s.image for s in scenes], "", out, settings, scenes=scenes,
                 progress=report,
+                cache_dir=ROOT / "cache",
                 animator=animator,
             )
             ss.last_video = out

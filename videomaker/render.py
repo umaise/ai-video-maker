@@ -17,7 +17,7 @@ from .script import Scene, build_scenes
 from .settings import VideoSettings
 from .animate import default_prompt
 from .depth import DEPTH_MOTIONS, depth_frames, heuristic_depth
-from .voice import EdgeVoice, VoiceEngine
+from .voice import CachedVoice, EdgeVoice, VoiceEngine
 
 Progress = Callable[[str, float], None]
 
@@ -37,6 +37,7 @@ def make_video(
     keep_workdir: bool = False,
     animator=None,
     depth_estimator=None,
+    cache_dir: Path | None = None,
 ) -> Path:
     """Render images + script to an MP4 at out_path and return the path.
 
@@ -45,9 +46,21 @@ def make_video(
     picture moves: "pan_zoom" is free and fast; "depth_3d" uses
     depth_estimator (or loads the free depth model); "ai_video" needs an
     animator and falls back to the 3D effect if it fails or none is given.
+
+    With cache_dir, narration and finished scenes are kept there, so running
+    the same video again (after a crash, or with one scene changed) reuses
+    everything that hasn't changed.
     """
     settings = settings or VideoSettings()
     voice = voice or EdgeVoice(settings.voice, settings.voice_rate, settings.voice_pitch)
+    seg_cache = None
+    if cache_dir is not None:
+        cache_dir = Path(cache_dir)
+        if getattr(voice, "cache_key", None):
+            voice = CachedVoice(voice, cache_dir / "voice")
+        seg_cache = cache_dir / "scenes"
+        seg_cache.mkdir(parents=True, exist_ok=True)
+        _remove_old(seg_cache, days=14)
     scenes = scenes or build_scenes(script, [Path(p) for p in images])
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +103,21 @@ def make_video(
                     offset=settings.lead_seconds,
                     animated=settings.animated_captions,
                 )
+            crossfade = settings.transition == "crossfade" and n > 1
+            key = None
+            if seg_cache is not None:
+                key = _scene_key(
+                    sc, settings, i, n, crossfade,
+                    workdir / audio if audio else None,
+                    workdir / subs if subs else None,
+                )
+                cached = seg_cache / f"{key}.mp4"
+                if cached.exists() and cached.stat().st_size > 0:
+                    shutil.copy(cached, workdir / f"seg_{i:03d}.mp4")
+                    cached.touch()  # keep it from being cleaned up
+                    jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)],
+                                 f"seg_{i:03d}.mp4", None, True, None, key, True))
+                    continue
             clip, clip_loop, depth = None, True, None
             effect = sc.effect
             if effect == "ai_video":
@@ -104,11 +132,14 @@ def make_video(
                     except Exception as exc:
                         progress(f"AI video failed for scene {i + 1}, using the free 3D effect instead: {exc}", i / n)
                         effect = "depth_3d"
+            if effect != sc.effect:
+                key = None  # a fallback; don't keep it in place of the real thing
             if effect == "depth_3d":
                 progress(f"Reading depth in image {i + 1} of {n}", i / n)
                 depth = _depth_for(workdir / img, settings, depth_estimator_holder, progress)
                 clip, clip_loop = f"clip_{i:03d}.mp4", False
-            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4", clip, clip_loop, depth))
+            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)],
+                         f"seg_{i:03d}.mp4", clip, clip_loop, depth, key, False))
 
         # 3. Render each scene.
         crossfade = settings.transition == "crossfade" and n > 1
@@ -146,7 +177,15 @@ def make_video(
                 yield chunk
 
         def run(i):
-            path, dur = render(i, jobs[i], counting)
+            job = jobs[i]
+            if job[10]:  # reused from an earlier run
+                dur = max(int(round(job[3] * settings.fps)), 1) / settings.fps
+            else:
+                path, dur = render(i, job, counting)
+                if job[9] and seg_cache is not None:
+                    tmp = seg_cache / f"{job[9]}.part"
+                    shutil.copy(path, tmp)
+                    tmp.replace(seg_cache / f"{job[9]}.mp4")
             with lock:
                 counted[i] = frame_counts[i]
             return dur
@@ -233,12 +272,14 @@ def _join_crossfade(
         graph.append(f"{a}[{i}:a]acrossfade=d={t:.3f}{ao}")
         v, a = vo, ao
         elapsed = elapsed + durations[i] - t
-    (workdir / "join.txt").write_text(";\n".join(graph), encoding="utf-8")
+    # The graph goes inline: -filter_complex_script was removed in FFmpeg 8
+    # and its replacement doesn't exist before FFmpeg 7. Even 300 scenes stay
+    # well inside Windows' command-line limit.
     args = []
     for nm in names:
         args += ["-i", nm]
     args += [
-        "-filter_complex_script", "join.txt",
+        "-filter_complex", ";".join(graph),
         "-map", "[v]", "-map", "[a]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-r", str(settings.fps), "-pix_fmt", "yuv420p",
@@ -271,3 +312,52 @@ def _depth_for(image: Path, settings: VideoSettings, holder: list, progress: Pro
 def _mins(seconds: float) -> str:
     m = int(seconds // 60)
     return f"{m} min" if m >= 1 else "under a minute"
+
+
+def _file_hash(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _scene_key(sc: Scene, settings: VideoSettings, i: int, n: int, crossfade: bool,
+               audio: Path | None, subs: Path | None) -> str:
+    """Everything that changes how a scene looks or sounds."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+
+    from .depth import MODEL_PATH
+
+    s = asdict(settings)
+    for k in ("music", "music_volume", "workers", "voice", "voice_rate", "voice_pitch"):
+        s.pop(k, None)
+    parts = {
+        "v": 1,
+        "image": _file_hash(Path(sc.image)),
+        "effect": sc.effect,
+        "prompt": sc.motion_prompt if sc.effect == "ai_video" else "",
+        "audio": _file_hash(audio) if audio else None,
+        "subs": _file_hash(subs) if subs else None,
+        "settings": s,
+        "motion": i % 4,
+        "fade_in": not crossfade or i == 0,
+        "fade_out": not crossfade or i == n - 1,
+        "crossfade": crossfade,
+        "depth_model": MODEL_PATH.exists() if sc.effect != "pan_zoom" else None,
+    }
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _remove_old(folder: Path, days: int) -> None:
+    cutoff = time.time() - days * 86400
+    for f in folder.glob("*"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass

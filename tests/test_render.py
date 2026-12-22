@@ -163,3 +163,39 @@ def test_depth_3d_scene(tmp_path):
     expected = sum(settings.lead_seconds + max(1.0, n * 0.3) + settings.tail_seconds for n in words)
     expected -= settings.fade_seconds
     assert abs(ffmpeg.media_duration(out) - expected) < 0.5
+
+
+def test_rerun_reuses_finished_scenes(tmp_path, monkeypatch):
+    import videomaker.render as render_mod
+
+    calls = []
+    real = render_mod.render_segment
+    monkeypatch.setattr(render_mod, "render_segment", lambda *a, **k: calls.append(1) or real(*a, **k))
+    script = "First part of the story.\n\nSecond part.\n\nThird part."
+    imgs = _images(tmp_path)
+    settings = VideoSettings(fps=24)
+    cache = tmp_path / "cache"
+    make_video(imgs, script, tmp_path / "a.mp4", settings, voice=FakeVoice(), cache_dir=cache)
+    assert len(calls) == 3
+    # Change only the last scene's text: the other two are reused.
+    make_video(imgs, script.replace("Third part.", "A new ending."), tmp_path / "b.mp4",
+               settings, voice=FakeVoice(), cache_dir=cache)
+    assert len(calls) == 4
+    assert abs(ffmpeg.media_duration(tmp_path / "b.mp4") - ffmpeg.media_duration(tmp_path / "a.mp4")) < 0.5
+
+
+def test_voice_cache(tmp_path):
+    from videomaker.voice import CachedVoice
+
+    class Counting(FakeVoice):
+        cache_key = "fake"
+        n = 0
+
+        def synthesize(self, text, out_path):
+            Counting.n += 1
+            return super().synthesize(text, out_path)
+
+    v = CachedVoice(Counting(), tmp_path / "voice")
+    w1 = v.synthesize("Hello there friend.", tmp_path / "1.mp3")
+    w2 = v.synthesize("Hello there friend.", tmp_path / "2.mp3")
+    assert Counting.n == 1 and w1 == w2 and (tmp_path / "2.mp3").exists()
