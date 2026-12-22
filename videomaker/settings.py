@@ -49,7 +49,7 @@ class VideoSettings:
     lead_seconds: float = 0.4  # silence before each scene's narration
     tail_seconds: float = 0.7  # silence after each scene's narration
     silent_scene_seconds: float = 3.0  # length of a scene with no text
-    depth_strength: float = 0.03  # how strong the free 3D effect is
+    depth_strength: float = 0.02  # how strong the free 3D effect is
     ai_model: str = "wan-video/wan-2.2-i2v-fast"
     workers: int = 2  # scenes rendered at the same time
 

@@ -91,7 +91,7 @@ def render_depth_clip(
     duration: float,
     fps: int,
     motion: str = "push_in",
-    strength: float = 0.03,
+    strength: float = 0.02,
 ) -> Path:
     """Render a clip of the image with depth-based camera motion."""
     import cv2
@@ -103,8 +103,11 @@ def render_depth_clip(
         img = np.asarray(im.convert("RGB").resize((w, h), Image.Resampling.LANCZOS))
     img = img[:, :, ::-1].copy()  # RGB -> BGR for OpenCV and FFmpeg
     d = cv2.resize(depth, (w, h), interpolation=cv2.INTER_LINEAR)
-    # Soften the depth map so edges between near and far don't tear.
-    d = cv2.GaussianBlur(d, (0, 0), sigmaX=max(w, h) / 150)
+    # Grow near objects a little, then soften, so their edges carry the
+    # background along smoothly instead of smearing or tearing.
+    grow = max(3, int(strength * max(w, h) * 0.6)) | 1
+    d = cv2.dilate(d, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
+    d = cv2.GaussianBlur(d, (0, 0), sigmaX=max(w, h) / 120)
     d = d - d.mean()  # the middle distance stays put; near and far move opposite ways
 
     xs, ys = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
