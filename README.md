@@ -62,20 +62,31 @@ Put music files you use often in the `music` folder and they appear in the music
 
 ## Animation
 
-Every scene moves for free: slow pan and zoom, crossfades between images,
-captions where each word lights up as it is spoken, and a soft vignette.
+Every video gets crossfades, captions where each word lights up as it is
+spoken, and a soft vignette. For each scene you choose how the picture moves:
 
-For extra life, tick **Animate with AI** on any scene. That image is turned
-into a short moving clip by the [Wan 2.2 fast image-to-video model](https://replicate.com/wan-video/wan-2.2-i2v-fast)
-on Replicate, about $0.05 per scene, and the clip loops smoothly under the
-narration. You can type what should move (for example "waves rolling, clouds
-drifting"); if you leave it empty the scene text is used.
+| Motion | Cost | What it looks like |
+| --- | --- | --- |
+| Pan and zoom | Free | Slow camera pan or zoom over the still image |
+| 3D living photo | Free | A small AI model works out what is near and far, then the camera drifts so near things move more than far things |
+| AI video clip | About $0.05 per scene | An AI video model makes the picture itself move (needs a Replicate token) |
 
-To turn it on, create a token at <https://replicate.com/account/api-tokens>
-and either paste it in the app's sidebar, or copy `.env.example` to `.env`
-and paste it there. Clips are saved in the `cache` folder, so making the
-same video again costs nothing. If the AI service fails, that scene falls
-back to the free pan and zoom.
+The 3D living photo runs on your own computer with no account or token. The
+first time you use it, the app downloads the
+[Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+model (about 100 MB) into the `cache` folder. It adds roughly the scene's
+own length to the render time.
+
+For the paid AI clips, create a token at <https://replicate.com/account/api-tokens>
+and paste it in the sidebar, or copy `.env.example` to `.env` and put it
+there. Clips are cached so the same scene is never paid for twice. If the AI
+service fails, that scene uses the free 3D effect instead.
+
+## Updating without Git
+
+Download the latest ZIP from GitHub (**Code > Download ZIP**), unzip it, and
+copy everything into your existing `ai-video-maker` folder, replacing the old
+files. Then in the VS Code terminal run `pip install -r requirements.txt`.
 
 ## Make a video from the command line
 

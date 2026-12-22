@@ -49,6 +49,7 @@ class VideoSettings:
     lead_seconds: float = 0.4  # silence before each scene's narration
     tail_seconds: float = 0.7  # silence after each scene's narration
     silent_scene_seconds: float = 3.0  # length of a scene with no text
+    depth_strength: float = 0.03  # how strong the free 3D effect is
     ai_model: str = "wan-video/wan-2.2-i2v-fast"
     workers: int = 2  # scenes rendered at the same time
 
@@ -60,3 +61,10 @@ class VideoSettings:
             raise ValueError(
                 f"Unknown format {self.format!r}; use one of {list(FORMATS)}"
             ) from None
+
+
+EFFECTS: dict[str, str] = {
+    "pan_zoom": "Pan and zoom (free, fast)",
+    "depth_3d": "3D living photo (free AI, slower)",
+    "ai_video": "AI video clip (Replicate, about $0.05)",
+}

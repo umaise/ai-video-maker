@@ -34,8 +34,8 @@ def test_scene_editor_reorders(tmp_path):
     at.session_state.images = {}
     at.session_state.last_video = None
     at.session_state.scenes = [
-        {"id": "a", "image": imgs[0], "text": "First scene.", "animate": False, "prompt": ""},
-        {"id": "b", "image": imgs[1], "text": "Second scene.", "animate": False, "prompt": ""},
+        {"id": "a", "image": imgs[0], "text": "First scene.", "effect": "pan_zoom", "prompt": ""},
+        {"id": "b", "image": imgs[1], "text": "Second scene.", "effect": "pan_zoom", "prompt": ""},
     ]
     at.run()
     assert not at.exception
@@ -43,3 +43,24 @@ def test_scene_editor_reorders(tmp_path):
     at.button(key="down_a").click().run()
     assert [s["id"] for s in at.session_state.scenes] == ["b", "a"]
     assert any(b.label == "Generate video" for b in at.button)
+
+
+
+def test_effect_choice_without_token(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.delenv("REPLICATE_API_TOKEN", raising=False)
+    monkeypatch.setattr("videomaker.animate.get_token", lambda: None)
+    p = tmp_path / "0.png"
+    Image.new("RGB", (64, 64), "red").save(p)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.session_state.workdir = tmp_path
+    at.session_state.images = {}
+    at.session_state.last_video = None
+    at.session_state.scenes = [{"id": "a", "image": p, "text": "Hi.", "effect": "pan_zoom", "prompt": ""}]
+    at.run()
+    assert not at.exception
+    box = at.selectbox(key="fx_a")
+    assert box.options == ["Pan and zoom (free, fast)", "3D living photo (free AI, slower)"]
+    box.set_value("depth_3d").run()
+    assert at.session_state.scenes[0]["effect"] == "depth_3d"

@@ -65,6 +65,15 @@ def test_make_video(tmp_path, fmt, mode, transition):
     assert stages[-1] == "Done"
 
 
+class FakeDepth:
+    """Stands in for the depth model: a simple near-at-the-bottom guess."""
+
+    def estimate(self, image):
+        from videomaker.depth import heuristic_depth
+
+        return heuristic_depth(image.size)
+
+
 class FakeAnimator:
     """Makes a 2 second moving test clip instead of calling an AI service."""
 
@@ -85,8 +94,8 @@ def test_ai_animated_scene(tmp_path):
     imgs = _images(tmp_path)
     scenes = [
         Scene(imgs[0], "A long quiet opening line that runs for a while here."),
-        Scene(imgs[1], "The river moved.", animate=True, motion_prompt="water flowing"),
-        Scene(imgs[2], "The end.", animate=True),
+        Scene(imgs[1], "The river moved.", effect="ai_video", motion_prompt="water flowing"),
+        Scene(imgs[2], "The end.", effect="ai_video"),
     ]
     anim = FakeAnimator(tmp_path)
     settings = VideoSettings(fps=24)
@@ -110,11 +119,12 @@ def test_failed_animation_falls_back(tmp_path):
     stages = []
     out = make_video(
         [], "", tmp_path / "f.mp4", VideoSettings(fps=24), voice=FakeVoice(),
-        scenes=[Scene(imgs[0], "Hello there.", animate=True)], animator=Broken(),
+        scenes=[Scene(imgs[0], "Hello there.", effect="ai_video")], animator=Broken(),
+        depth_estimator=FakeDepth(),
         progress=lambda s, f: stages.append(s),
     )
     assert out.exists()
-    assert any("AI animation failed" in s for s in stages)
+    assert any("AI video failed" in s for s in stages)
 
 
 def test_replicate_animator_caches(tmp_path):
@@ -138,3 +148,18 @@ def test_replicate_animator_caches(tmp_path):
     p2 = a.animate(img, "move")
     assert p1 == p2 and p1.read_bytes() == b"fake-mp4"
     assert FakeClient.runs == 1
+
+
+def test_depth_3d_scene(tmp_path):
+    from videomaker.script import Scene
+
+    imgs = _images(tmp_path)
+    settings = VideoSettings(fps=24)
+    scenes = [Scene(imgs[0], "Mountains rose above the lake.", effect="depth_3d"),
+              Scene(imgs[1], "Night fell.", effect="depth_3d")]
+    out = make_video([], "", tmp_path / "d.mp4", settings, voice=FakeVoice(), scenes=scenes,
+                     depth_estimator=FakeDepth())
+    words = [5, 2]
+    expected = sum(settings.lead_seconds + max(1.0, n * 0.3) + settings.tail_seconds for n in words)
+    expected -= settings.fade_seconds
+    assert abs(ffmpeg.media_duration(out) - expected) < 0.5

@@ -14,6 +14,7 @@ from .scenes import MOTIONS, prepare_image, render_segment
 from .script import Scene, build_scenes
 from .settings import VideoSettings
 from .animate import default_prompt
+from .depth import DEPTH_MOTIONS, heuristic_depth, render_depth_clip
 from .voice import EdgeVoice, VoiceEngine
 
 Progress = Callable[[str, float], None]
@@ -33,13 +34,15 @@ def make_video(
     scenes: list[Scene] | None = None,
     keep_workdir: bool = False,
     animator=None,
+    depth_estimator=None,
 ) -> Path:
     """Render images + script to an MP4 at out_path and return the path.
 
     Pass scenes to use an already edited image/text pairing instead of
-    splitting the script automatically. Scenes marked animate=True are
-    turned into AI clips when an animator is given; otherwise, or if the AI
-    service fails, they get the free pan and zoom.
+    splitting the script automatically. Each scene's effect decides how its
+    picture moves: "pan_zoom" is free and fast; "depth_3d" uses
+    depth_estimator (or loads the free depth model); "ai_video" needs an
+    animator and falls back to the 3D effect if it fails or none is given.
     """
     settings = settings or VideoSettings()
     voice = voice or EdgeVoice(settings.voice, settings.voice_rate, settings.voice_pitch)
@@ -62,7 +65,8 @@ def make_video(
             else:
                 narrations.append((None, []))
 
-        # 2. Images, timing and captions.
+        # 2. Images, timing, captions and motion.
+        depth_estimator_holder = [depth_estimator]
         jobs = []
         for i, (sc, (audio, words)) in enumerate(zip(scenes, narrations)):
             progress(f"Preparing image {i + 1} of {n}", i / n)
@@ -84,16 +88,25 @@ def make_video(
                     offset=settings.lead_seconds,
                     animated=settings.animated_captions,
                 )
-            clip = None
-            if sc.animate and animator is not None:
-                progress(f"Animating image {i + 1} of {n} with AI", i / n)
-                try:
-                    src = animator.animate(sc.image, sc.motion_prompt or default_prompt(sc.text))
-                    clip = f"clip_{i:03d}.mp4"
-                    shutil.copy(src, workdir / clip)
-                except Exception as exc:
-                    progress(f"AI animation failed for scene {i + 1}, using pan and zoom: {exc}", i / n)
-            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4", clip))
+            clip, clip_loop, depth = None, True, None
+            effect = sc.effect
+            if effect == "ai_video":
+                if animator is None:
+                    effect = "depth_3d"
+                else:
+                    progress(f"Animating image {i + 1} of {n} with AI", i / n)
+                    try:
+                        src = animator.animate(sc.image, sc.motion_prompt or default_prompt(sc.text))
+                        clip = f"clip_{i:03d}.mp4"
+                        shutil.copy(src, workdir / clip)
+                    except Exception as exc:
+                        progress(f"AI video failed for scene {i + 1}, using the free 3D effect instead: {exc}", i / n)
+                        effect = "depth_3d"
+            if effect == "depth_3d":
+                progress(f"Reading depth in image {i + 1} of {n}", i / n)
+                depth = _depth_for(workdir / img, settings, depth_estimator_holder, progress)
+                clip, clip_loop = f"clip_{i:03d}.mp4", False
+            jobs.append((img, audio, subs, duration, MOTIONS[i % len(MOTIONS)], f"seg_{i:03d}.mp4", clip, clip_loop, depth))
 
         # 3. Render each scene.
         crossfade = settings.transition == "crossfade" and n > 1
@@ -101,6 +114,13 @@ def make_video(
 
         def render(item):
             i, job = item
+            if job[8] is not None:  # build the 3D clip to the scene's exact length
+                frames = max(int(round(job[3] * settings.fps)), 1)
+                render_depth_clip(
+                    workdir / job[0], job[8], workdir / job[6], settings.size,
+                    frames / settings.fps, settings.fps,
+                    DEPTH_MOTIONS[i % len(DEPTH_MOTIONS)], settings.depth_strength,
+                )
             # With crossfades the blend happens when joining, so only the very
             # first and last scenes fade from and to black.
             return render_segment(
@@ -108,6 +128,7 @@ def make_video(
                 fade_in=not crossfade or i == 0,
                 fade_out=not crossfade or i == n - 1,
                 clip=job[6],
+                clip_loop=job[7],
             )
 
         durations = []
@@ -193,3 +214,23 @@ def _join_crossfade(
         "joined.mp4",
     ]
     ffmpeg.run(args, cwd=workdir)
+
+
+def _depth_for(image: Path, settings: VideoSettings, holder: list, progress: Progress):
+    """Depth map for an image; loads the model on first use."""
+    from PIL import Image
+
+    if holder[0] is None:
+        try:
+            from .depth import DepthEstimator
+
+            progress("Loading the free 3D model (first time downloads about 100 MB)", 0.0)
+            holder[0] = DepthEstimator()
+        except Exception as exc:
+            progress(f"3D model could not load, using a simpler depth guess: {exc}", 0.0)
+            holder[0] = False
+    with Image.open(image) as im:
+        small = im.convert("RGB").resize((settings.size[0] // 2, settings.size[1] // 2))
+    if holder[0]:
+        return holder[0].estimate(small)
+    return heuristic_depth(small.size)

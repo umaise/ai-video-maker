@@ -16,7 +16,7 @@ import streamlit as st
 from videomaker import VOICES, VideoSettings, make_video
 from videomaker.animate import ReplicateAnimator, default_prompt, get_token
 from videomaker.script import Scene, build_scenes
-from videomaker.settings import DEFAULT_VOICE
+from videomaker.settings import DEFAULT_VOICE, EFFECTS
 from videomaker.voice import EdgeVoice
 
 ROOT = Path(__file__).parent
@@ -115,13 +115,23 @@ with st.sidebar:
         music_path = MUSIC / choice
     music_volume = st.slider("Music volume", 0, 40, 12, format="%d%%", disabled=music_path is None) / 100
 
-    st.subheader("AI animation")
-    st.caption(
-        "Every scene gets free pan and zoom. Tick **Animate with AI** on a scene to turn "
-        "that image into a moving clip (Replicate, about $0.05 per scene)."
+    st.subheader("Motion")
+    default_effect = st.selectbox(
+        "How pictures move",
+        list(EFFECTS)[:2],
+        index=1,
+        format_func=EFFECTS.get,
+        help="3D living photo uses a free AI model on your computer to make near things "
+        "move more than far things. It takes a bit longer to render. You can change "
+        "it for each scene below.",
     )
+    if ss.scenes and st.button("Use this for all scenes"):
+        for sc in ss.scenes:
+            sc["effect"] = default_effect
+            st.session_state.pop(f"fx_{sc['id']}", None)
+    st.caption("Optional paid extra: an AI video clip for chosen scenes (about $0.05 each).")
     token = st.text_input(
-        "Replicate API token",
+        "Replicate API token (optional)",
         value=get_token() or "",
         type="password",
         help="Get one at replicate.com/account/api-tokens, or save it in a .env file "
@@ -157,7 +167,7 @@ with right:
 
 if st.button("Split into scenes", type="primary", disabled=not (images and script.strip())):
     ss.scenes = [
-        {"id": uuid.uuid4().hex[:8], "image": sc.image, "text": sc.text, "animate": False, "prompt": ""}
+        {"id": uuid.uuid4().hex[:8], "image": sc.image, "text": sc.text, "effect": default_effect, "prompt": ""}
         for sc in build_scenes(script, images)
     ]
 
@@ -174,10 +184,16 @@ if ss.scenes:
             )
             secs = len(sc["text"].split()) / WORDS_PER_SECOND if sc["text"].strip() else 3
             c2.caption(f"about {fmt_minutes(secs)}")
-            a1, a2 = c2.columns([1, 3])
-            sc["animate"] = a1.checkbox("Animate with AI", value=sc.get("animate", False),
-                                        key=f"anim_{sc['id']}", disabled=not token)
-            if sc["animate"]:
+            a1, a2 = c2.columns([2, 3])
+            choices = list(EFFECTS) if token else list(EFFECTS)[:2]
+            current = sc.get("effect", "pan_zoom")
+            if current not in choices:
+                current = "depth_3d"
+            sc["effect"] = a1.selectbox(
+                "Motion", choices, index=choices.index(current), format_func=EFFECTS.get,
+                key=f"fx_{sc['id']}",
+            )
+            if sc["effect"] == "ai_video":
                 sc["prompt"] = a2.text_input(
                     "What should move?", value=sc.get("prompt", ""), key=f"prompt_{sc['id']}",
                     placeholder=default_prompt(sc["text"])[:90] + "...",
@@ -188,7 +204,7 @@ if ss.scenes:
             c3.button("✕", key=f"rm_{sc['id']}", on_click=remove, args=(i,))
 
     total_words = sum(len(s["text"].split()) for s in ss.scenes)
-    n_ai = sum(1 for s in ss.scenes if s.get("animate")) if token else 0
+    n_ai = sum(1 for s in ss.scenes if s.get("effect") == "ai_video") if token else 0
     ai_note = f" {n_ai} AI-animated scenes, about ${n_ai * 0.05:.2f}." if n_ai else ""
     st.info(
         f"{len(ss.scenes)} scenes, about {fmt_minutes(total_words / WORDS_PER_SECOND)} long."
@@ -213,7 +229,7 @@ if ss.scenes:
         bar = st.progress(0.0, text="Starting...")
         scenes = [
             Scene(image=Path(s["image"]), text=s["text"],
-                  animate=bool(token and s.get("animate")), motion_prompt=s.get("prompt", ""))
+                  effect=s.get("effect", "pan_zoom"), motion_prompt=s.get("prompt", ""))
             for s in ss.scenes
         ]
         animator = ReplicateAnimator(token, settings.ai_model) if token and n_ai else None

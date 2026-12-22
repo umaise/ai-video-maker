@@ -63,6 +63,7 @@ def render_segment(
     fade_in: bool = True,
     fade_out: bool = True,
     clip: str | None = None,
+    clip_loop: bool = True,
 ) -> tuple[Path, float]:
     """Render one scene. File names are relative to workdir.
 
@@ -75,7 +76,14 @@ def render_segment(
     duration = frames / fps
     fade = min(settings.fade_seconds, duration / 4)
     w, h = settings.size
-    if clip:
+    if clip and not clip_loop:
+        # A clip made to the scene's exact length (the 3D effect).
+        vf = [
+            f"fps={fps}",
+            f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1",
+            f"tpad=stop_mode=clone:stop_duration={duration:.3f},trim=duration={duration:.3f}",
+        ]
+    elif clip:
         # An AI clip is shorter than the narration: play it forwards then
         # backwards on a loop, which keeps the motion smooth.
         vf = [

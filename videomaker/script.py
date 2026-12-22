@@ -13,8 +13,10 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+(?=[A-Z0-9\"'(\[])")
 class Scene:
     image: Path
     text: str  # may be empty: the image is shown without narration
-    animate: bool = False  # turn this image into a moving clip with AI
-    motion_prompt: str = ""  # what should move; empty = built from the text
+    # How the picture moves: "pan_zoom" (free), "depth_3d" (free AI 3D
+    # effect on this computer) or "ai_video" (paid AI clip, needs a token).
+    effect: str = "pan_zoom"
+    motion_prompt: str = ""  # for ai_video: what should move; empty = from the text
 
 
 def split_paragraphs(script: str) -> list[str]:
@@ -51,7 +53,7 @@ def _distribute(units: list[str], n: int) -> list[list[str]]:
     return [units[a:b] for a, b in zip(cuts, cuts[1:])]
 
 
-def build_scenes(script: str, images: list[Path]) -> list[Scene]:
+def build_scenes(script: str, images: list[Path], effect: str = "pan_zoom") -> list[Scene]:
     """Pair the script with the images, in order.
 
     Each paragraph becomes one scene when the counts match. With more
@@ -67,4 +69,4 @@ def build_scenes(script: str, images: list[Path]) -> list[Scene]:
         if len(sentences) > len(units):
             units = sentences
     groups = _distribute(units, len(images))
-    return [Scene(image=img, text=" ".join(g)) for img, g in zip(images, groups)]
+    return [Scene(image=img, text=" ".join(g), effect=effect) for img, g in zip(images, groups)]
